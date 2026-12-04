@@ -80,6 +80,7 @@ Adotar o **Supabase self-hosted, no Home Lab**, como plataforma de dados, identi
 5. **PostgREST + RLS é o mecanismo de isolamento multi-tenant para acesso direto.** `appSlug` e `tenantId` deixam de ser apenas campos de documento e passam a ser **claims assinados** e **policies** no banco.
 6. **A migração é faseada e reversível por serviço.** Nenhum corte big-bang. Um serviço só sai do Mongo quando o anterior estiver estável em produção.
 7. **O ADR 005 não é afetado.** O `squamata-whatsapp` continua em SQLite/`sqlstore`; a justificativa daquele ADR (estado criptográfico preso ao processo single-node) é independente desta decisão.
+8. **Uma instância, um Postgres, um schema por aplicação** (`calango_food`, `calango_bot`, …), com `auth`/`storage` compartilhados e `tenant_id` + RLS dentro de cada schema. Schema separa *programa*; `tenant_id` separa *cliente*. Uma instância Supabase por app multiplicaria a RAM — que é o recurso escasso (S0) — e recriaria as N identidades que o ADR 003 tentou eliminar. Regras de convivência, roles por app e custos assumidos: [docs/infra/supabase-home-lab.md §3.3](../infra/supabase-home-lab.md#33-isolamento-lógico--um-supabase-para-vários-programas).
 
 ### Regra de ouro que evita o auto-engano mais comum
 
@@ -98,6 +99,8 @@ Consequência inegociável: **`service_role` nunca vai para o browser** e, enqua
 ## Desenho
 
 ### Mapeamento Mongo → Postgres
+
+Cada coleção nasce no **schema da aplicação que a possui** (§3.3 de [docs/infra/supabase-home-lab.md](../infra/supabase-home-lab.md)), nunca em `public`.
 
 | Constructo Mongo/Mongoose | Equivalente Postgres/Supabase | Observação |
 | :--- | :--- | :--- |

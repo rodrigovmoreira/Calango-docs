@@ -73,6 +73,70 @@ Aplicação (790)                              Dados (3010)
 - **Nunca** liberar essas portas no roteador. Acesso externo, se necessário, passa por Cloudflare Tunnel (constitution §4).
 - O `service_role` / senha do Postgres vive no `.env` do 790 e no `.env` do 3010 — **nunca** em variável com prefixo `VITE_`.
 
+### 3.3 Isolamento lógico — um Supabase para vários programas
+
+**Decisão (2026-12-02): uma instância Supabase, um Postgres, um schema por aplicação.**
+
+Dois motivos mandam aqui. Primeiro, RAM é o recurso escasso (ver §5 e §8). Segundo, identidade única é objetivo declarado do [ADR 003](../ADRs/003-squamata-login-provedor-unico.md) — uma instância por app criaria N identidades separadas, exatamente o problema que a migração pretende resolver.
+
+```
+1 instância Supabase (um Postgres)
+├── schema calango_food
+├── schema calango_bot
+├── schema marianos_meat
+├── schema squamata_gateway
+└── auth / storage              ← compartilhados
+     └── dentro de cada schema: tenant_id + RLS  ← empresas/lojas (ADR 004)
+```
+
+**Schema não é tenant.** Schema é *programa*. Os clientes do SaaS continuam sendo linhas, isolados por `tenant_id` e RLS dentro de cada schema — criar um schema por barbearia não escalaria.
+
+#### 3.3.1 O que é compartilhado
+
+| Camada | Compartilhada? | Consequência |
+| :--- | :--- | :--- |
+| PostgreSQL | Sim (um cluster) | Um backup, um upgrade, um ponto de falha |
+| GoTrue (Auth) | **Sim — um pool único de usuários** | Um login vale para todos os apps; `app_slug` no JWT indica o app |
+| Storage | Sim, buckets por nome | Prefixo por app: `calango-food/produtos/…` |
+| PostgREST | Sim, expõe N schemas | `PGRST_DB_SCHEMAS=public,calango_food,calango_bot,…` |
+| Studio | Sim | Enxerga todos os schemas — é ferramenta de operação, não de cliente |
+
+#### 3.3.2 Regras de convivência (obrigatórias)
+
+1. **Role por aplicação.** Cada app acessa com role própria (`calango_food_app`), com privilégio apenas no seu schema. Nunca `postgres`, nunca role compartilhada entre apps.
+2. **Sem FK entre schemas.** Referência cruzada é acoplamento escondido. Se dois apps precisam do mesmo dado, ele sobe de nível (schema comum) ou é duplicado com justificativa escrita.
+3. **Migração por app.** Cada aplicação versiona suas migrações na própria pasta; nenhuma migração toca schema de outro app.
+4. **`public` não é schema de negócio.** Reservado ao que é genuinamente transversal. Expor negócio em `public` anula a separação.
+5. **`auth` e `storage` são reservados** — nunca criar tabela de negócio neles.
+6. **O cliente declara o schema explicitamente:**
+
+```js
+const food = createClient(URL, ANON_KEY, { db: { schema: 'calango_food' } })
+```
+
+O PostgREST resolve pela lista de `PGRST_DB_SCHEMAS` (header `Accept-Profile`). Sem declaração, a requisição cai em `public` — e um `products` procurado em `public` "não existe" quando na verdade está em outro schema. É o erro de configuração mais comum deste modelo.
+
+#### 3.3.3 Vínculo usuário ↔ app ↔ empresa
+
+Com um pool único de usuários, o array `SystemUser.businesses[]` do [ADR 004](../ADRs/004-vinculo-usuario-empresa.md) passa a ser uma tabela `memberships` em schema transversal:
+
+```
+memberships (user_id, app_slug, tenant_id, role, status, deactivated_at, deactivated_by)
+```
+
+É ela que responde "esta pessoa, neste app, nesta empresa" — e é dela que sai o claim `tenant_id` do JWT consumido pela RLS.
+
+#### 3.3.4 Custos assumidos
+
+| Custo | Efeito |
+| :--- | :--- |
+| Raio de explosão | Um Postgres derrubado afeta todos os apps. Não é pior que o `mongod` hoje, mas concentra mais num único ponto. |
+| Upgrade compartilhado | Atualizar o Supabase atinge todos os schemas juntos: exige janela e plano de rollback. |
+| Restore não é granular | `pg_dump` único restaura tudo. Restaurar só um app exige `pg_dump --schema=calango_food`. |
+| Permissões | A segurança passa a depender de as roles estarem corretas. Uma role privilegiada vazada para um app anula o isolamento. |
+
+**Quando reconsiderar:** se um app exigir isolamento regulatório (dados financeiros ou de saúde), ciclo de release independente, ou volume que domine o banco — dar instância própria a ele, mantendo o mesmo contrato de Auth se possível.
+
 ## 4. Requisitos de hardware
 
 Números da documentação oficial do Supabase para hospedar **todos** os componentes:
