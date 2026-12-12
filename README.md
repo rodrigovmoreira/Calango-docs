@@ -21,10 +21,10 @@ Este é o **núcleo de governança** de todo o ecossistema de microsserviços da
 | `constitution.md` | Constituição de Engenharia (princípios, stack, "Dos" e "Don'ts"). |
 | `Architecture.md` | Arquitetura e topologia do ecossistema, com as **dependências críticas** (§1.1). |
 | [`docs/ADRs/`](./docs/ADRs) | Histórico de **decisões globais de arquitetura**: [`002-versionamento-de-api.md`](./docs/ADRs/002-versionamento-de-api.md), [`003-squamata-login-provedor-unico.md`](./docs/ADRs/003-squamata-login-provedor-unico.md), [`004-vinculo-usuario-empresa.md`](./docs/ADRs/004-vinculo-usuario-empresa.md), [`005-armazenamento-sessoes-whatsapp.md`](./docs/ADRs/005-armazenamento-sessoes-whatsapp.md) e [`006-adocao-do-supabase.md`](./docs/ADRs/006-adocao-do-supabase.md). |
-| [`docs/infra/`](./docs/infra) | Infraestrutura e operação: [`supabase-home-lab.md`](./docs/infra/supabase-home-lab.md) — licenciamento, custo, topologia 790/3010 e checklist de dimensionamento. |
+| [`docs/infra/`](./docs/infra) | Infraestrutura e operação: [`supabase-home-lab.md`](./docs/infra/supabase-home-lab.md) — licenciamento, custo, topologia 790/3010 e checklist de dimensionamento; [`3010-plano-de-acao.md`](./docs/infra/3010-plano-de-acao.md) — endurecimento do servidor de dados (firewall, rede cross-host, Mongo duplicado, preparação do Supabase). |
 | [`.github/agents/`](./.github/agents) | Agentes especializados, como o [`calango-local-stack`](./.github/agents/calango-local-stack.agent.md) (subir o stack local). |
 | [`.github/skills/`](./.github/skills) | **Skills** de workflow sob demanda. Ex.: [`calango-api-smoke-test`](./.github/skills/calango-api-smoke-test/SKILL.md) — sobe os serviços e valida as APIs com requisições HTTP reais. |
-| `templates/` | Modelos reutilizáveis de documentação, como o [`spec-template.md`](./templates/spec-template.md). |
+| [`docs/templates/`](./docs/templates) | Modelos reutilizáveis de documentação, como o [`spec-template.md`](./docs/templates/spec-template.md). |
 | `docs/` | Documentação complementar e regras específicas (ex.: regras para agentes de IA). |
 
 ## ⚠️ Regra que vale antes de qualquer outra
@@ -41,6 +41,6 @@ Todo desenvolvedor **e todo Agente de IA** deve, **obrigatoriamente**:
 2. 🏗️ Ler a [`Architecture.md`](./Architecture.md) — para entender onde cada peça se encaixa.
 3. 🗳️ Consultar a pasta [`docs/ADRs/`](./docs/ADRs) — para conhecer as decisões de arquitetura já tomadas.
 4. 🧪 Após subir serviços, rodar a skill [`calango-api-smoke-test`](./.github/skills/calango-api-smoke-test/SKILL.md) — para provar que as APIs respondem.
-5. 📝 Usar o [`templates/spec-template.md`](./templates/spec-template.md) para escrever a especificação antes de codar (**Spec-Driven Development**).
+5. 📝 Usar o [`templates/spec-template.md`](./docs/templates/spec-template.md) para escrever a especificação antes de codar (**Spec-Driven Development**).
 
 > ⚠️ **Nunca inicie código em um microsserviço sem antes consultar estas diretrizes.**
