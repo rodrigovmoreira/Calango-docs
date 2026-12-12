@@ -63,3 +63,26 @@
 **Pendências**
 - Medir **S0 sob carga** (repouso folgado; pico com `mongod` é o risco).
 - TLS/domínio; migração identidade (F4) e storage (F2/S3); RLS; NFS `root_squash`.
+
+## 2026-12-12 — Medição de carga (S0) + achado de RAID1 degradada
+
+**Iniciativa:** medir a carga do 3010 e registrar achados + plano de reparo.
+
+**Medido**
+- CPU i5-3470 (4c/4t): estressada a **100%** com 4 workers; memória estável; PSI memória **0,00%**.
+- RAM: ~3,7–3,8 GiB usados / **~3,9 GiB disponíveis** (inclui `opencode` ~730 MiB).
+- Stack Supabase repouso ~**1,48 GiB**. SSD root ~**204/262 MB/s**; HDD RAID1 degradada ~**22/74 MB/s**.
+- Postgres: insert 300k linhas **1,71 s**; count 41 ms; DB 146→167 MiB.
+- **PSI io ~9–10%** mesmo em repouso.
+
+**Achado crítico**
+- `sda` falhou em **dez/08** (`DID_BAD_TARGET`); RAID1 `vg_storage/lv_minio` **degradada** (rodando só no `sdb`, **SMR**). Storage/MinIO do Supabase **sem redundância**.
+- Plano: [`docs/infra/3010-raid-reparo.md`](./infra/3010-raid-reparo.md) (4 etapas). Backup off-host é pré-requisito.
+
+**Feito agora**
+- Snapshot local consistente em `~/backups/supabase_2026-12-12_1946/` (pg/minio/config + `SHA256SUMS`), no **SSD root** (device diferente do HDD degradado).
+- **Off-host pendente:** o 790 nega SSH (sem credencial) e o NFS do 790 exige root para montar.
+
+**Pendências**
+- Concluir backup off-host (autorizar a chave SSH deste host no 790 **ou** montar `/mnt/nfs_790`).
+- Trocar/reintegrar `sda`, rebuild da RAID1 e diagnóstico de cabo/SMART (ver runbook).
