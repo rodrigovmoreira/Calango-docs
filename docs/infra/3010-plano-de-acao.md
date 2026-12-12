@@ -5,6 +5,7 @@
 - **Escopo:** Endurecimento e preparação do Optiplex 3010 (servidor de dados) para receber a stack Supabase com segurança, controle e sem desperdício de recursos.
 - **Host:** `calango-inc-server-db` · LAN `192.168.0.129` · Tailscale `100.109.126.67`
 - **Relacionado:** [Architecture.md §1.1 e §3](../../Architecture.md), [constitution.md](../../constitution.md) §4 (exposição/segredos) e §5 (observabilidade)
+- **Execução:** 2026-12-12 — endurecimento iniciado (§2 firewall e §4 Mongo duplicado **executados**; ver [§11](#11-registro-de-execução--2026-12-12-endurecimento)).
 
 > **Regra que guia todo este plano:** o 3010 guardará dados de vários sistemas. Nenhuma porta de banco/gateway pode ficar exposta — o acesso é só pela LAN (dados) ou Tailscale (administração), nunca aberto na internet. Ver [constitution.md §4](../../constitution.md) e [supabase-home-lab.md §3.2](./supabase-home-lab.md).
 
@@ -282,5 +283,33 @@ Recriar o container com os mesmos volumes/porta a partir do backup: `docker load
 
 1. Após concluir o S0 e registrar a medição real na ADR 006.
 2. Se o padrão de rede mudar (LAN ⇄ Tailscale) — atualizar este plano e [supabase-home-lab.md §3.1](./supabase-home-lab.md).
-3. Se o `mongod` nativo for desativado (fase F6) — a máquina passa a ser exclusiva do Supabase; reavaliar `shared_buffers`/16 GB.
+3. Se o `mongod` nativo for desativado (fase F6) — a máquina passa a ser exclusiva do Supabase; reavaliar `shared_buffers` (sem upgrade de RAM: firmware limita a 8 GB).
 4. Se o NFS deixar de ser necessário após a migração do MinIO para o Storage do Supabase.
+
+---
+
+## 11. Registro de execução — 2026-12-12 (endurecimento)
+
+Executado no 3010 nesta data, com evidência verificada em campo.
+
+### 11.1 Concluído
+
+- **§4 — Mongo duplicado (27017) removido.**
+  - Backup dos volumes em `~/backups/`: `calango_db_data_27017_2026-12-12.tgz` (162 MB) e `mongo27017_configdb_2026-12-12.tgz` (configdb vazio). Os bancos do container eram só `admin`/`config`/`local` — **sem dados de aplicação**.
+  - Container `calango-mongo` **parado e removido**; porta **27017 liberada**. Volumes `calango_db_data` e o configdb anônimo **preservados** para validação.
+  - Produção no nativo **27018 intacta** (conexões do 790 mantidas durante toda a operação).
+- **§2 — Firewall endurecido** (zona `FedoraServer`, interface `enp2s0`):
+  - Removidas as regras amplas (`27018/tcp` e serviços `ssh`, `cockpit`, `nfs`, `mountd`, `rpc-bind`) e recriadas como **rich rules restritas a `192.168.0.0/24` (IPv4)**. Só `dhcpv6-client` permanece como serviço amplo.
+  - Target `default` (rejeita o que não casa). **IPv6 público fechado** para esses serviços (a `enp2s0` tem IPv6 global).
+  - **Tailscale preservado:** `tailscale0` não está em zona do firewalld, então dados/administração por Tailscale continuam. Validação: **20 conexões `ESTAB` em `27018`** do `100.111.240.89` após o `--reload`.
+  - Estado anterior salvo em `~/backups/firewalld_before.txt` (rollback).
+- **S0 — RAM:** `dmidecode -t memory` → **`Maximum Capacity: 8 GB`**, 2×4 GB DDR3-1333 (slots ocupados). **Sem upgrade para 16 GB** — registrado em [supabase-home-lab.md §4.1](./supabase-home-lab.md).
+
+### 11.2 Pendências
+
+- **NFS `root_squash`** em `/etc/exports`: **não alterado** (hoje `no_root_squash` para `100.111.240.89`) para não arriscar o MinIO do 790. Fazer em janela com teste de escrita no 790.
+- **`bindIp` do `mongod`** segue `0.0.0.0` — contido apenas por firewall. Opcional endurecer para `127.0.0.1,192.168.0.129,100.109.126.67` (atenção à ordem de boot vs `tailscaled`).
+- **SSH key-only** (desabilitar `PasswordAuthentication`): exige editar `sshd_config`/`sshd -T` (fora do sudo escopado desta rodada) e a chave do usuário.
+- **Cockpit** segue ativo, agora restrito à LAN (9090). Desligar se não for usado (economiza RAM).
+- **Remover volumes** `calango_db_data` e configdb após alguns dias de validação em produção.
+- **Rede cross-host (§3)** e **NFS/share** dependem de mudança coordenada no 790.

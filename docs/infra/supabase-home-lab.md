@@ -162,11 +162,11 @@ O mínimo é para desenvolvimento e cargas pequenas. A documentação também pe
 
 ### 4.1 Hardware real do 3010 (medido em 2026-12-12)
 
-> **Correção 2026-12-12:** a versão anterior descrevia **Intel i3 (2c/4t)** e disco "a confirmar". A medição real (`lscpu`, `lsblk`, `/sys/block/*/queue/rotational`) mostra **i5-3470 com 4 núcleos físicos** e um par **SSD root + HDD RAID1** — o que muda as conclusões de §7.1 e §7.2.
+> **Correção 2026-12-12:** a versão anterior descrevia **Intel i3 (2c/4t)** e disco "a confirmar". A medição real (`lscpu`, `lsblk`, `/sys/block/*/queue/rotational`) mostra **i5-3470 com 4 núcleos físicos** e um par **SSD root + HDD RAID1** — o que muda as conclusões de §7.1 e §7.2. O `dmidecode -t memory` (executado em 2026-12-12) reporta **`Maximum Capacity: 8 GB`** e **2×4 GB DDR3-1333** já instalados: **não há caminho de 16 GB suportado pelo firmware** (§4.1).
 
 | Recurso | Valor real | Avaliação |
 | :--- | :--- | :--- |
-| RAM | **7,6 GiB (8 GB)** · **16 GB** possível (2×8 GB DDR3) | 8 GB já é o valor **recomendado** pela doc oficial para todos os componentes. 16 GB é folga. `dmidecode -t memory` (máximo suportado/slots) **pendente** — exige root. |
+| RAM | **7,6 GiB (8 GB)** · `dmidecode`: **máximo 8 GB**, 2×4 GB DDR3-1333 (2 slots ocupados) | 8 GB já é o valor **recomendado** pela doc oficial para todos os componentes. **Sem upgrade para 16 GB** — o firmware declara teto de 8 GB (ver abaixo). |
 | CPU | **Intel Core i5-3470 @ 3,2 GHz** — **4 núcleos / 4 threads** (sem HT) | **Atende o recomendado de 4 cores.** Não é mais o gargalo declarado; resta apenas ser CPU de 3ª geração (DDR3). Ver correção em §7.2. |
 | Disco (root) | **SSD** Crucial BX500 480 GB (`/dev/sdc`, `rotational=0`) → `/` xfs 445 GB (388 GB livres) | Atende com folga o recomendado (≥ 80 GB SSD). **É onde o data dir do Postgres deve morar** (latência). |
 | Disco (dados/mídia) | **2× HDD** WDC WD10JPVX + WD10SPZX (1 TB, `rotational=1`) em **LVM RAID1** → `vg_storage-lv_minio` 916 GB (`/mnt/dados/minio_data`, 870 GB livres) | **HDD, não SSD.** Ideal para **Storage/mídia** (volume grande), **não** para o data dir do Postgres (§7.3). RAID1 dá redundância à mídia; o SSD root não é espelhado. |
@@ -174,16 +174,16 @@ O mínimo é para desenvolvimento e cargas pequenas. A documentação também pe
 | Orquestrador | **Docker 29.4.0 + Compose v5.1.3** | Já em uso. Podman é opcional (§5). |
 | Ocupação atual | **~2,4 GiB em uso** (Mongo nativo + container `calango-mongo` + Docker + Cockpit + NFS) | **A máquina não está exclusiva** — ver correção em §7.1. |
 
-**Caminho de upgrade da RAM:** o OptiPlex 3010 é plataforma DDR3 (LGA1155) com **2 slots**, e a informação de campo é que **aceita 16 GB (2×8 GB)** — acima do que a ficha oficial da Dell costuma declarar (8 GB). Isso é comum em plataformas dessa geração: o chipset e o **i5-3470 (3ª geração)** endereçam 16 GB, e a limitação da ficha era conservadora para a época.
+**Sobre o upgrade de RAM — medido, não presumido:** o `dmidecode -t memory` (2026-12-12) retorna **`Maximum Capacity: 8 GB`**, **2 dispositivos**, cada um **4 GB DDR3-1333**, os dois slots **já ocupados**. Ou seja, a hipótese anterior de "16 GB informado em campo" **não é suportada pelo firmware desta máquina** — a própria ADR mandava validar com `dmidecode` antes de comprar, e a validação fechou o caminho de 16 GB.
 
-Implicação prática: **existe caminho de upgrade**, e ele é barato (pentes DDR3 8 GB usados). Duas ressalvas:
-
-- **Validar no BIOS antes de comprar** — `dmidecode -t memory` mostra o máximo suportado por slot, e a máquina precisa aceitar 8 GB por pente.
-- **Não é requisito.** 8 GB comporta a stack junto do Mongo atual, mas com **margem menor** (§7.1). O ganho de 16 GB é **conforto e liberdade para opcionais**, não viabilidade do básico.
+Consequências:
+- **A máquina fica em 8 GB.** A decisão de instalar o Supabase no 3010 precisa funcionar **dentro de 8 GB** — o que a doc oficial já recomenda para a stack completa, mas com a margem de coexistência do `mongod` (§7.1).
+- Para "16 GB" só restaria **trocar hardware** (outra máquina/placa), o que está fora do escopo do S0.
+- Mitigações em 8 GB: `mem_limit` por container, `shared_buffers` 1–1,5 GB, analytics desligado (§7.3).
 
 **O 790, para comparação:** 14 GB, rodando nove serviços de aplicação. Isso confirma por que o Supabase **não** deve ficar lá — a máquina já está dividida entre bot, food, login, gateway, upload, cep, headless, marianos e whatsapp.
 
-O Fedora Server não compensa falta de RAM — ele apenas não desperdiça. A conclusão de dimensionamento está em §6–7: **8 GB comporta a stack completa**, **16 GB dá conforto**, e o fator limitante real deixa de ser a CPU (que atende o recomendado, ver §7.2) e passa a ser a **RAM durante a coexistência com o `mongod`** no 3010 (ver §7.1).
+O Fedora Server não compensa falta de RAM — ele apenas não desperdiça. A conclusão de dimensionamento está em §6–7: **8 GB comporta a stack completa**, **sem upgrade possível (firmware limitado a 8 GB)**, e o fator limitante real deixa de ser a CPU (que atende o recomendado, ver §7.2) e passa a ser a **RAM durante a coexistência com o `mongod`** no 3010 (ver §7.1).
 
 ## 5. Migrar de Docker para Podman — análise de compatibilidade
 
@@ -300,33 +300,25 @@ Manter Docker **hoje** é o correto. Migrar depois é viável porque as imagens 
 
 | Componente | RAM adicional | Observação |
 | :--- | :--- | :--- |
-| Vector + Logflare (analytics) | +500 MB – 1 GB | **Não vem no compose padrão.** Só entra com `run.sh config add logs`. Evitar em 8 GB; viável com o upgrade para 16 GB. |
+| Vector + Logflare (analytics) | +500 MB – 1 GB | **Não vem no compose padrão.** Só entra com `run.sh config add logs`. **Inviável em 8 GB** (e não há upgrade de RAM — firmware limitado a 8 GB). |
 
-## 7. Dimensionamento no 3010 (8 GB, expansível a 16 GB)
+## 7. Dimensionamento no 3010 (8 GB — sem upgrade de RAM)
 
-### 7.1 Veredito: sim, cabe — com 8 GB e com folga em 16 GB
+### 7.1 Veredito: cabe em 8 GB — sem caminho de 16 GB
 
-| Métrica | 8 GB (atual) | 16 GB (upgrade) |
-| :--- | :--- | :--- |
-| RAM utilizável | ~7,6 GB | ~15,5 GB |
-| Repouso, stack completa | ~1,3 – 2,2 GB (**20–30%**) | mesmo consumo (**10–15%**) |
-| Pico sob carga de teste | ~3,5 – 4,5 GB (**50–60%**) | mesmo pico (**25–30%**) |
-| Margem livre | **~3,5 GB** (máquina vazia) · **~1–1,5 GB** (com o `mongod` no ar)* | **~11 GB** |
-| Analytics (Vector+Logflare) | ❌ melhor manter desligado | ✅ cabe sem discussão |
-| Realtime + Edge + imgproxy | ✅ já cabem | ✅ com sobra |
+> **Correção 2026-12-12:** o `dmidecode` reporta **máximo 8 GB** (2×4 GB DDR3-1333, slots ocupados). A versão anterior supunha upgrade para 16 GB; **ele não é suportado pelo firmware**. O dimensionamento abaixo considera **apenas 8 GB**.
 
-> \* A coluna de 8 GB assume o cenário **coexistente** medido em 2026-12-12 (~2,4 GiB já em uso). Sem o Mongo (após F6), a margem volta a ~3,5 GB. Ver correção abaixo.
-
-**Conclusão:** 8 GB **não é bloqueio** — é o valor recomendado pela doc oficial. O upgrade para 16 GB é **opcional**, e o que ele compra é:
-
-| Ganho | Vale a pena? |
+| Métrica | 8 GB (medido em 2026-12-12) |
 | :--- | :--- |
-| Habilidade de ligar analytics sem medo | Só se você realmente quiser Log Explorer |
-| `shared_buffers` maior (2–4 GB) para cache do Postgres | Sim, se os testes envolverem volume de dados maior |
-| Rodar carga sintética agressiva sem chegar perto do limite | Sim, se quiser testar "e se" com folga |
-| Viabilidade da stack | **Não** — 8 GB já basta |
+| RAM utilizável | ~7,6 GB |
+| Repouso, stack completa | ~1,3 – 2,2 GB (**20–30%**) |
+| Pico sob carga de teste | ~3,5 – 4,5 GB (**50–60%**) |
+| Margem livre (máquina vazia) | ~3,5 GB |
+| Margem livre (com o `mongod` no ar) | **~1–1,5 GB** |
+| Analytics (Vector+Logflare) | ❌ manter desligado |
+| Realtime + Edge + imgproxy | ✅ cabem (com `mem_limit`) |
 
-Se os pentes DDR3 de 8 GB estiverem baratos, o upgrade é racional: transforma um ambiente "suficiente" em um ambiente "confortável por anos". Mas **não deve bloquear o S0** — mede-se com 8 GB, e o upgrade entra como melhoria planejada.
+**Conclusão:** 8 GB **não bloqueia** a stack — é o valor recomendado pela doc oficial — mas **não há folga para analytics** nem para carga agressiva. A margem real é a da coexistência (~1–1,5 GB). Sem upgrade de RAM, os ajustes de §7.3 são obrigatórios.
 
 > **Correção 2026-12-12 — a máquina NÃO está exclusiva.** A versão anterior afirmava que "o `mongod` continua no 790", mas o [`Architecture.md` §3.3](../../Architecture.md) e a medição de campo mostram o contrário: o **`mongod` é o servidor de dados e roda no próprio 3010** (nativo em `27018`, mais um container `calango-mongo` em `27017`). Portanto, durante toda a migração, Supabase e Mongo **coexistem no 3010**.
 >
@@ -357,7 +349,7 @@ Nada disso quebra o ambiente. Apenas significa que **teste de carga realista dev
 
 ### 7.3 Ajustes necessários (não opcionais)
 
-1. **`shared_buffers` moderado:** 1 – 1,5 GB em 8 GB; 2 – 4 GB se fizer o upgrade para 16 GB. Deixar o default de 25% (2 GB em 8 GB) rouba RAM dos outros 10 containers.
+1. **`shared_buffers` moderado:** **1 – 1,5 GB** (máquina fixa em 8 GB). Deixar o default de 25% (2 GB em 8 GB) rouba RAM dos outros 10 containers.
 2. **`work_mem` baixo:** 4 – 8 MB. Picos de ordenação com `work_mem` alto multiplicam por conexão e derrubam o host.
 3. **Poucas conexões diretas:** usar o **Supavisor** para absorver concorrência. `max_connections` alto é armadilha em 8 GB.
 4. **Swap ou zram ativo:** rede de segurança contra OOM killer. Fedora usa `zram-generator`; ao menos um swapfile de 2 GB. **Não** confiar em swap como capacidade — só como amortecedor.
@@ -428,8 +420,8 @@ Após a F4 (GoTrue no lugar do Squamata-Login), o emissor de identidade passa a 
 
 ## 12. Quando revisar
 
-1. Se o S0 medir consumo bem acima do previsto em §6 (> 6 GB em repouso) — investigar antes de assumir falta de RAM. Se realmente faltar, há **caminho de upgrade barato**: 16 GB com 2×8 GB DDR3 (§4.1), desde que validado no BIOS.
-2. Se os testes passarem a exigir analytics, `shared_buffers` maior ou carga agressiva — o upgrade de 16 GB vira prioridade (§7.1).
+1. Se o S0 medir consumo bem acima do previsto em §6 (> 6 GB em repouso) — investigar antes de assumir falta de RAM. **Não há upgrade para 16 GB** (firmware limitado a 8 GB, §4.1); a mitigação é enxugar componentes, usar `mem_limit` ou dedicar outra máquina.
+2. Se os testes passarem a exigir analytics, `shared_buffers` maior ou carga agressiva — **não há upgrade de RAM**; avaliar máquina dedicada maior ou rodar analytics fora do 3010 (§7.1).
 2. Se algum serviço exigir Realtime ou Edge Runtime — decidir entre habilitar (e refazer o dimensionamento) ou implementar a função no backend.
 3. Se o volume de dados ou de arquivos tornar backup no 3010 inviável.
 4. Se a F4 for concluída — revisar a ordem de subida e a concentração de SPOFs no 3010.
