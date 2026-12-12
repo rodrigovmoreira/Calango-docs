@@ -39,4 +39,27 @@
 
 **Pendências**
 - NFS `root_squash` (coordenar com 790); `bindIp` do `mongod`; SSH key-only; avaliar desligar Cockpit; remover volumes 27017 após validação.
-- **Próximo passo: instalação do Supabase** (stack ainda não instalada).
+
+## 2026-12-12 — Instalação do Supabase self-hosted no 3010
+
+**Iniciativa:** subir a stack Supabase no 3010 (gate S0 da ADR 006), conforme [runbook](./infra/supabase-instalacao.md).
+
+**O que foi feito**
+- Compose oficial **`self-hosted/v0.8.6`** em `~/supabase` (SSD), com **override**: portas amarradas à LAN (`192.168.0.129:8000/5432/6543`), `mem_limit` por serviço, tuning do Postgres (`shared_buffers=1GB`, `work_mem=8MB`) e **MinIO (S3) no LV RAID1** (`/mnt/dados/minio_data/supabase-storage/minio`).
+- Segredos gerados (`generate-keys.sh` + `add-new-auth-keys.sh`; chaves assimétricas), URLs de LAN, bucket `calango-storage`.
+- Firewall: rich rules de `8000/5432/6543` para `192.168.0.0/24`.
+
+**Validação (real)**
+- Todos os serviços `healthy`; portas só na LAN (nada em `0.0.0.0`/Tailscale).
+- `storage/v1/status` 200; `auth/v1/health` 200 (com apikey); REST com `service_role` 200 e anon 403 na raiz (por design, RBAC do Envoy), mas anon lê tabela com grant (`[{"id":1}]`); Storage upload/download 200 e objeto **físico no HDD**.
+- Repouso: ~1,3 GiB na stack, 3,9 GiB disponíveis, sem OOM.
+
+**Armadilhas**
+- O `/rest/v1/` (raiz/OpenAPI) responde **403 `RBAC: access denied`** para anon/publishable por design do `api-gw` (Envoy); valide REST por tabela, não pela raiz.
+- Supavisor publica **5432 e 6543** — as duas precisam ir para a LAN/firewall.
+- MinIO Chainguard grava em `.../calango-storage/<STORAGE_TENANT_ID>/<bucket>/...` (tenant prefixo).
+- Docker publica porta mesmo com firewalld — por isso o bind no IP de LAN.
+
+**Pendências**
+- Medir **S0 sob carga** (repouso folgado; pico com `mongod` é o risco).
+- TLS/domínio; migração identidade (F4) e storage (F2/S3); RLS; NFS `root_squash`.
