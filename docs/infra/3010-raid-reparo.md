@@ -1,10 +1,17 @@
 # Runbook — Reparo da RAID1 do 3010 (`vg_storage/lv_minio`)
 
-- **Status:** Ação necessária (RAID1 **degradada**)
+- **Status:** **Planejamento** — reparo físico **adiado**; off-host decidido (NFS p/ o 790 + config cifrado). RAID1 segue **degradada** até a execução.
 - **Data:** 2026-12-12 · **Severidade:** alta (sem redundância no Storage)
 - **Host:** Optiplex 3010 `calango-inc-server-db` (LAN `192.168.0.129`)
 - **Relacionado:** [supabase-home-lab.md §4.2](./supabase-home-lab.md#42-achado-crítico-2026-12-12--raid1-degradada), [supabase-instalacao.md](./supabase-instalacao.md)
 - **Exige:** acesso físico + `sudo` pleno (o `sudoers` escopado não cobre `lvm`/`smartctl`/`mount`)
+
+## 0. Decisão atual (2026-12-12)
+
+- **Reparo físico: ADIADO.** A RAID1 segue **degradada** (só `sdb`), sem redundância, até uma janela física.
+- **Rede de segurança:** backup **off-host** — cópia do snapshot para o **790 via NFS** (`/mnt/nfs_790`), com o **config (`.env`) cifrado** (`gpg` AES256, passphrase sob custódia do operador).
+- **Estado:** documentado como **planejamento**. Execução pendente de: (1) `sudo mount /mnt/nfs_790` no 3010; (2) `gpg --symmetric` do `supabase_config.tgz`; (3) `rsync` + conferência de checksums.
+- **Enquanto isso:** monitorar o SMART do `sdb` e manter o snapshot no SSD root.
 
 ## 1. Contexto (evidência)
 
@@ -25,26 +32,38 @@
 
 ## Etapa 1 — Backup off-host (pré-requisito absoluto)
 
-Já existe um snapshot **no próprio host** (SSD root, device diferente do HDD) em `~/backups/supabase_<data>/` (`supabase_pg.sql.gz`, `supabase_minio.tgz`, `supabase_config.tgz`, `SHA256SUMS`). Falta **copiar para fora do 3010**:
+Já existe um snapshot **no próprio host** (SSD root, device diferente do HDD) em `~/backups/supabase_<data>/` (`supabase_pg.sql.gz`, `supabase_minio.tgz`, `supabase_config.tgz`, `SHA256SUMS`). O off-host será uma cópia no **790**, via NFS, com o arquivo de segredos **cifrado**.
 
+**Método decidido: NFS + config cifrado**
 ```bash
-# opção A (SSH): autorizar a chave deste host no 790 e rsync
-rsync -avP ~/backups/supabase_*/ calango-inc-server-db@192.168.0.128:/mnt/backups/3010/
+# 1) no 3010 (operador, root): montar o share do 790 (entrada já existe no fstab)
+sudo mount /mnt/nfs_790
 
-# opção B (NFS): montar o share do 790 e copiar
-sudo mount /mnt/nfs_790            # fstab já tem a entrada
-rsync -avP ~/backups/supabase_*/ /mnt/nfs_790/backups/3010/
+# 2) cifrar o arquivo que contém segredos (.env) — passphrase sob custódia do operador
+cd ~/backups/supabase_<data>
+gpg --symmetric --cipher-algo AES256 -o supabase_config.tgz.gpg supabase_config.tgz
+
+# 3) copiar para o 790 SEM o .tgz em claro
+rsync -aP --exclude supabase_config.tgz ~/backups/supabase_<data>/ /mnt/nfs_790/backups/3010/
+
+# 4) conferir integridade no destino (arquivos efetivamente copiados)
+cd /mnt/nfs_790/backups/3010
+sha256sum supabase_pg.sql.gz supabase_minio.tgz supabase_config.tgz.gpg
+sync
 ```
+> O NFS do 790 usa o IP do **Tailscale** (`100.111.240.89`, no `fstab`) → tráfego cifrado em trânsito. O `.env` só viaja como `.gpg`; o `supabase_config.tgz` em claro permanece apenas no 3010 (pode ser removido após a cópia).
 
 **Critérios de aceite da Etapa 1**
-- Arquivos presentes em **outro host**; `sha256sum -c SHA256SUMS` confere.
-- Ideal: uma segunda cópia (ex.: `calango-inc-appmini` 100.93.109.8).
+- Arquivos presentes no 790 em `/mnt/nfs_790/backups/3010/`; checksums conferem.
+- `.env` só na forma cifrada (`.gpg`). Ideal: uma segunda cópia (ex.: `calango-inc-appmini` `100.93.109.8`).
 
-> **Como restaurar:** `gunzip < supabase_pg.sql.gz | docker compose exec -T db psql -U postgres`; objetos: `tar xzf supabase_minio.tgz -C /mnt/dados/minio_data/supabase-storage`; compose/`.env`: `tar xzf supabase_config.tgz -C ~/supabase`.
+> **Como restaurar:** `gunzip < supabase_pg.sql.gz | docker compose exec -T db psql -U postgres`; objetos: `tar xzf supabase_minio.tgz -C /mnt/dados/minio_data/supabase-storage`; config: `gpg -d supabase_config.tgz.gpg | tar xzf - -C ~/supabase`.
 
 ---
 
 ## Etapa 2 — Substituir/reintegrar o `sda` e reconstruir a RAID1
+
+> **Adiado em 2026-12-12.** Enquanto não houver janela física, a RAID roda **degradada** (só `sdb`) e o backup off-host (Etapa 1) é a rede de segurança. Só execute esta etapa com backup off-host confirmado.
 
 > **Janela de manutenção.** Pare quem escreve no LV: `docker compose stop minio storage` (Supabase) e, se aplicável, pare consumidores do NFS no 790. Desmonte o LV se for trocar o disco fisicamente: `sudo umount /mnt/dados/minio_data`.
 

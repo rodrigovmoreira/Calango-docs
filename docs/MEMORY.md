@@ -83,6 +83,10 @@
 - Snapshot local consistente em `~/backups/supabase_2026-12-12_1946/` (pg/minio/config + `SHA256SUMS`), no **SSD root** (device diferente do HDD degradado).
 - **Off-host pendente:** o 790 nega SSH (sem credencial) e o NFS do 790 exige root para montar.
 
+**Decisões (2026-12-12)**
+- Reparo físico **adiado** — RAID degradada + backup off-host como rede de segurança.
+- Off-host via **NFS para o 790** (`/mnt/nfs_790`), com `supabase_config.tgz` **cifrado (gpg AES256)**. Procedimento de planejamento em [`3010-raid-reparo.md`](./infra/3010-raid-reparo.md) (§0 / Etapa 1).
+
 **Pendências**
-- Concluir backup off-host (autorizar a chave SSH deste host no 790 **ou** montar `/mnt/nfs_790`).
-- Trocar/reintegrar `sda`, rebuild da RAID1 e diagnóstico de cabo/SMART (ver runbook).
+- Executar o off-host ao retomar (mount NFS + gpg + rsync); agendar backup diário depois.
+- Trocar/reintegrar `sda`, rebuild da RAID1 e diagnóstico de cabo/SMART (runbook).
