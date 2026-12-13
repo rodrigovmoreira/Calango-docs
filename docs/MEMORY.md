@@ -90,3 +90,16 @@
 **Pendências**
 - Executar o off-host ao retomar (mount NFS + gpg + rsync); agendar backup diário depois.
 - Trocar/reintegrar `sda`, rebuild da RAID1 e diagnóstico de cabo/SMART (runbook).
+
+## 2026-12-12 — ADR 007: backend (BFF) com Supabase
+
+**Iniciativa:** documentar onde fica o backend da aplicação com o Supabase self-hosted.
+
+**Decisão ([ADR 007](./ADRs/007-backend-bff-com-supabase.md), Proposto):**
+- **BFF Express permanece no 790**; a **plataforma** Supabase (Postgres/GoTrue/PostgREST/Storage/Realtime/Edge/Studio/Supavisor) fica no **3010**.
+- Server-side via Supavisor (`5432/6543`, role por app; tenant no **middleware**); browser→PostgREST/**RLS** de forma incremental; login **GoTrue**; mídia **Storage**.
+- `squamata-login`→GoTrue (F4), `squamata-upload`→Storage (F2); `gateway`/`cep`/`whatsapp`/`headless` **permanecem**.
+
+**Docs:** novo ADR 007; `Architecture.md` ganhou §4.5 e nota de GoTrue em §4.2; README atualizado.
+
+**Pendências:** role dedicada por app, CORS/URLs, fases F1/F2/F4 do ADR 006.

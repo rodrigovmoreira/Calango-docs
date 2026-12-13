@@ -121,6 +121,8 @@ As aplicações front-end não possuem formulários de login locais. O fluxo obr
 3.  O `squamata-login-backend` processa a credencial ou o fluxo OAuth do Google. No caso do Google, os parâmetros (`appSlug`, `tenantId`, `returnUrl`) são empacotados em Base64 no parâmetro `state`.
 4.  Após a validação, o backend realiza o redirecionamento dinâmico estritamente para a URL informada no `returnUrl`, anexando o token JWT gerado.
 
+> **Nota (futuro — ADR 006/007):** com a adoção do Supabase, o emissor de identidade passa a ser o **GoTrue** no 3010 (`/auth/v1`); este fluxo de redirect do `squamata-login` migra para o Supabase na fase F4. Ver [ADR 007](./docs/ADRs/007-backend-bff-com-supabase.md).
+
 ### 4.3. Mecanismos Obrigatórios de Defesa (Kill-Switch e Auditoria)
 * **Flag `isActive`:** Todo modelo de usuário possui este campo booleano. Se alterado para `false`, middlewares de segurança em todas as APIs devem negar o acesso imediatamente com HTTP 403.
 * **Logs de Auditoria:** Toda tentativa de login (sucesso ou falha) deve ser persistida na coleção `AuditLog`, registrando IP, data, tipo de evento e o `appSlug` solicitante.
@@ -136,6 +138,16 @@ Toda API HTTP do ecossistema expõe seus recursos no caminho canônico **`/api/v
 * **Healthcheck padrão:** todo serviço expõe `GET /api/v1/health`.
 * **Quebra de contrato** exige novo major com período de convivência, sinalizado pelos headers `Deprecation` (RFC 9745) e `Sunset` (RFC 8594).
 * **Exceção declarada:** o `squamata-headless` (Payload CMS) mantém `/api/{collection}`, por ser contrato do framework.
+
+### 4.5. Onde vive o backend da aplicação (BFF) com Supabase (Decisão [ADR 007](./docs/ADRs/007-backend-bff-com-supabase.md))
+Com o Supabase self-hosted no **3010**, a **plataforma** (Postgres, GoTrue, PostgREST, Storage, Realtime, Edge, Studio, Supavisor) concentra-se no servidor de dados. O **backend de negócio da aplicação (Express/BFF) permanece no 790**, junto do frontend, e consome a plataforma pela **LAN**:
+
+* **Server-side (Express → Supavisor `:5432/:6543`):** role dedicada por aplicação; `service_role` **nunca** no browser; a checagem de `appSlug`/`tenantId` fica no **middleware**.
+* **Browser → PostgREST `/rest/v1`** (publishable/anon) usa **RLS** — caminho incremental, adotável depois do piloto.
+* **Login** pelo **GoTrue** (`/auth/v1`); **mídia** pelo **Storage** (URL assinada).
+* `squamata-login`→GoTrue (F4) e `squamata-upload`→Storage (F2); `gateway`/`cep`/`whatsapp`/`headless` **permanecem**.
+
+As portas do Supabase ficam acessíveis **somente na LAN** (`192.168.0.129`). Detalhes e alternativas: [ADR 007](./docs/ADRs/007-backend-bff-com-supabase.md) e [docs/infra/supabase-instalacao.md](./docs/infra/supabase-instalacao.md).
 
 ---
 
