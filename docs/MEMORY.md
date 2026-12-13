@@ -39,4 +39,54 @@
 
 **Pendências**
 - NFS `root_squash` (coordenar com 790); `bindIp` do `mongod`; SSH key-only; avaliar desligar Cockpit; remover volumes 27017 após validação.
-- **Próximo passo: instalação do Supabase** (stack ainda não instalada).
+
+## 2026-12-12 — Instalação do Supabase self-hosted no 3010
+
+**Iniciativa:** subir a stack Supabase no 3010 (gate S0 da ADR 006), conforme [runbook](./infra/supabase-instalacao.md).
+
+**O que foi feito**
+- Compose oficial **`self-hosted/v0.8.6`** em `~/supabase` (SSD), com **override**: portas amarradas à LAN (`192.168.0.129:8000/5432/6543`), `mem_limit` por serviço, tuning do Postgres (`shared_buffers=1GB`, `work_mem=8MB`) e **MinIO (S3) no LV RAID1** (`/mnt/dados/minio_data/supabase-storage/minio`).
+- Segredos gerados (`generate-keys.sh` + `add-new-auth-keys.sh`; chaves assimétricas), URLs de LAN, bucket `calango-storage`.
+- Firewall: rich rules de `8000/5432/6543` para `192.168.0.0/24`.
+
+**Validação (real)**
+- Todos os serviços `healthy`; portas só na LAN (nada em `0.0.0.0`/Tailscale).
+- `storage/v1/status` 200; `auth/v1/health` 200 (com apikey); REST com `service_role` 200 e anon 403 na raiz (por design, RBAC do Envoy), mas anon lê tabela com grant (`[{"id":1}]`); Storage upload/download 200 e objeto **físico no HDD**.
+- Repouso: ~1,3 GiB na stack, 3,9 GiB disponíveis, sem OOM.
+
+**Armadilhas**
+- O `/rest/v1/` (raiz/OpenAPI) responde **403 `RBAC: access denied`** para anon/publishable por design do `api-gw` (Envoy); valide REST por tabela, não pela raiz.
+- Supavisor publica **5432 e 6543** — as duas precisam ir para a LAN/firewall.
+- MinIO Chainguard grava em `.../calango-storage/<STORAGE_TENANT_ID>/<bucket>/...` (tenant prefixo).
+- Docker publica porta mesmo com firewalld — por isso o bind no IP de LAN.
+
+**Pendências**
+- Medir **S0 sob carga** (repouso folgado; pico com `mongod` é o risco).
+- TLS/domínio; migração identidade (F4) e storage (F2/S3); RLS; NFS `root_squash`.
+
+## 2026-12-12 — Medição de carga (S0) + achado de RAID1 degradada
+
+**Iniciativa:** medir a carga do 3010 e registrar achados + plano de reparo.
+
+**Medido**
+- CPU i5-3470 (4c/4t): estressada a **100%** com 4 workers; memória estável; PSI memória **0,00%**.
+- RAM: ~3,7–3,8 GiB usados / **~3,9 GiB disponíveis** (inclui `opencode` ~730 MiB).
+- Stack Supabase repouso ~**1,48 GiB**. SSD root ~**204/262 MB/s**; HDD RAID1 degradada ~**22/74 MB/s**.
+- Postgres: insert 300k linhas **1,71 s**; count 41 ms; DB 146→167 MiB.
+- **PSI io ~9–10%** mesmo em repouso.
+
+**Achado crítico**
+- `sda` falhou em **dez/08** (`DID_BAD_TARGET`); RAID1 `vg_storage/lv_minio` **degradada** (rodando só no `sdb`, **SMR**). Storage/MinIO do Supabase **sem redundância**.
+- Plano: [`docs/infra/3010-raid-reparo.md`](./infra/3010-raid-reparo.md) (4 etapas). Backup off-host é pré-requisito.
+
+**Feito agora**
+- Snapshot local consistente em `~/backups/supabase_2026-12-12_1946/` (pg/minio/config + `SHA256SUMS`), no **SSD root** (device diferente do HDD degradado).
+- **Off-host pendente:** o 790 nega SSH (sem credencial) e o NFS do 790 exige root para montar.
+
+**Decisões (2026-12-12)**
+- Reparo físico **adiado** — RAID degradada + backup off-host como rede de segurança.
+- Off-host via **NFS para o 790** (`/mnt/nfs_790`), com `supabase_config.tgz` **cifrado (gpg AES256)**. Procedimento de planejamento em [`3010-raid-reparo.md`](./infra/3010-raid-reparo.md) (§0 / Etapa 1).
+
+**Pendências**
+- Executar o off-host ao retomar (mount NFS + gpg + rsync); agendar backup diário depois.
+- Trocar/reintegrar `sda`, rebuild da RAID1 e diagnóstico de cabo/SMART (runbook).

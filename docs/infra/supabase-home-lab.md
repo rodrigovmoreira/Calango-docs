@@ -169,7 +169,7 @@ O mínimo é para desenvolvimento e cargas pequenas. A documentação também pe
 | RAM | **7,6 GiB (8 GB)** · `dmidecode`: **máximo 8 GB**, 2×4 GB DDR3-1333 (2 slots ocupados) | 8 GB já é o valor **recomendado** pela doc oficial para todos os componentes. **Sem upgrade para 16 GB** — o firmware declara teto de 8 GB (ver abaixo). |
 | CPU | **Intel Core i5-3470 @ 3,2 GHz** — **4 núcleos / 4 threads** (sem HT) | **Atende o recomendado de 4 cores.** Não é mais o gargalo declarado; resta apenas ser CPU de 3ª geração (DDR3). Ver correção em §7.2. |
 | Disco (root) | **SSD** Crucial BX500 480 GB (`/dev/sdc`, `rotational=0`) → `/` xfs 445 GB (388 GB livres) | Atende com folga o recomendado (≥ 80 GB SSD). **É onde o data dir do Postgres deve morar** (latência). |
-| Disco (dados/mídia) | **2× HDD** WDC WD10JPVX + WD10SPZX (1 TB, `rotational=1`) em **LVM RAID1** → `vg_storage-lv_minio` 916 GB (`/mnt/dados/minio_data`, 870 GB livres) | **HDD, não SSD.** Ideal para **Storage/mídia** (volume grande), **não** para o data dir do Postgres (§7.3). RAID1 dá redundância à mídia; o SSD root não é espelhado. |
+| Disco (dados/mídia) | **2× HDD** WDC WD10JPVX + WD10SPZX (1 TB, `rotational=1`) em **LVM RAID1** → `vg_storage-lv_minio` 916 GB (`/mnt/dados/minio_data`, 870 GB livres) | **HDD, não SSD.** Ideal para **Storage/mídia** (volume grande), **não** para o data dir do Postgres (§7.3). ⚠️ **RAID1 DEGRADADA em 2026-12-12** — `sda` falhou; ver §4.2. |
 | SO | **Fedora Server 43** | Vantagem real: sem ambiente gráfico. **Porém** há Cockpit (9090) e NFS server ativos, que consomem RAM — ver plano de ação. |
 | Orquestrador | **Docker 29.4.0 + Compose v5.1.3** | Já em uso. Podman é opcional (§5). |
 | Ocupação atual | **~2,4 GiB em uso** (Mongo nativo + container `calango-mongo` + Docker + Cockpit + NFS) | **A máquina não está exclusiva** — ver correção em §7.1. |
@@ -184,6 +184,15 @@ Consequências:
 **O 790, para comparação:** 14 GB, rodando nove serviços de aplicação. Isso confirma por que o Supabase **não** deve ficar lá — a máquina já está dividida entre bot, food, login, gateway, upload, cep, headless, marianos e whatsapp.
 
 O Fedora Server não compensa falta de RAM — ele apenas não desperdiça. A conclusão de dimensionamento está em §6–7: **8 GB comporta a stack completa**, **sem upgrade possível (firmware limitado a 8 GB)**, e o fator limitante real deixa de ser a CPU (que atende o recomendado, ver §7.2) e passa a ser a **RAM durante a coexistência com o `mongod`** no 3010 (ver §7.1).
+
+### 4.2 Achado crítico (2026-12-12) — RAID1 degradada
+
+O log do kernel registra, desde **dez/08 00:14**, a falha do disco **`sda`**:
+`I/O error, dev sda` → `md/raid1: Disk failure on dm-4, disabling device` → **`Operation continuing on 1 devices`**. O `sda` (WD10JPVX) está em **`DID_BAD_TARGET`** (a controladora não alcança o disco), com falhas recorrentes a cada ~10 min.
+
+Consequência: o LV `vg_storage-lv_minio` — onde vive o **Storage/MinIO do Supabase** — roda **em disco único (`sdb`)**, **sem redundância**. O `sdb` sobrevivente (WD10SPZX) é um HDD 2,5" **SMR**: escrita ~**22 MB/s**, leitura ~**74 MB/s** (medido; SSD root ~204/262 MB/s). O `PSI io` fica em ~9–10% mesmo em repouso, coerente com a degradação.
+
+**Impacto:** risco de perda dos objetos do Storage se o `sdb` falhar; escrita de mídia lenta. O plano de reparo está em [3010-raid-reparo.md](./3010-raid-reparo.md) — **backup off-host é pré-requisito**.
 
 ## 5. Migrar de Docker para Podman — análise de compatibilidade
 
@@ -301,6 +310,21 @@ Manter Docker **hoje** é o correto. Migrar depois é viável porque as imagens 
 | Componente | RAM adicional | Observação |
 | :--- | :--- | :--- |
 | Vector + Logflare (analytics) | +500 MB – 1 GB | **Não vem no compose padrão.** Só entra com `run.sh config add logs`. **Inviável em 8 GB** (e não há upgrade de RAM — firmware limitado a 8 GB). |
+
+### 6.1 Medição S0 (2026-12-12)
+
+| Métrica | Medido |
+| :--- | :--- |
+| Stack Supabase (repouso) | ≈ **1,48 GiB** (soma de `docker stats`) |
+| Host RAM | **~3,7–3,8 GiB usados** · **~3,9 GiB disponíveis** · zram 7,6 G (~273 MiB) |
+| PSI memória / cpu | memória **0,00%** · cpu ~0,7–1,1% |
+| CPU stress (4 workers, 20 s) | saturou **100%** (us 97,9%); memória estável, sem swap |
+| Postgres | insert 300k linhas **1,71 s** (~175k linhas/s); count+sum 41 ms; DB 146→167 MiB |
+| SSD root (sdc) | **~204 MB/s** escrita · **~262 MB/s** leitura |
+| HDD (RAID1 degradada / SMR) | **~22 MB/s** escrita · **~74 MB/s** leitura |
+| PSI io | **~9–10%** (degradação da RAID — §4.2) |
+
+**Veredito:** CPU/RAM folgados no repouso (~3,9 GiB disponíveis; o agente `opencode` usa ~730 MiB e não faz parte da operação). **O gargalo é o storage** (RAID degradada + SMR). Falta medir sob carga de aplicação real.
 
 ## 7. Dimensionamento no 3010 (8 GB — sem upgrade de RAM)
 

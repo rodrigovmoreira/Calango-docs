@@ -1,6 +1,6 @@
 # Runbook — Instalação do Supabase self-hosted no 3010
 
-- **Status:** Planejado (aguardando execução) — gate **S0** da [ADR 006](../ADRs/006-adocao-do-supabase.md)
+- **Status:** **Instalado em 2026-12-12** — perfil completo, LAN HTTP, Storage S3/MinIO. Gate **S0** medido em repouso (medir sob carga pendente). Ver §10.
 - **Data:** 2026-12-12
 - **Host:** Optiplex 3010 `calango-inc-server-db` · LAN `192.168.0.129` · 8 GB (sem upgrade)
 - **Base:** compose oficial **`self-hosted/v0.8.6`** (`api-gw`/Envoy, Supavisor, Storage v1, Postgres 17)
@@ -91,12 +91,13 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.s3.yml:docker-compose.override.ym
 ```yaml
 services:
   api-gw:
-    ports:
+    ports: !override
       - "192.168.0.129:8000:8000"
 
   supavisor:
-    ports:
-      - "192.168.0.129:5432:5432"
+    ports: !override
+      - "192.168.0.129:5432:5432"   # Supavisor (session/direct)
+      - "192.168.0.129:6543:6543"   # Supavisor (transaction pooler)
 
   db:
     command:
@@ -151,6 +152,8 @@ sudo firewall-cmd --permanent --zone=FedoraServer \
   --add-rich-rule='rule family="ipv4" source address="192.168.0.0/24" port port="8000" protocol="tcp" accept'
 sudo firewall-cmd --permanent --zone=FedoraServer \
   --add-rich-rule='rule family="ipv4" source address="192.168.0.0/24" port port="5432" protocol="tcp" accept'
+sudo firewall-cmd --permanent --zone=FedoraServer \
+  --add-rich-rule='rule family="ipv4" source address="192.168.0.0/24" port port="6543" protocol="tcp" accept'
 sudo firewall-cmd --reload
 ```
 
@@ -176,7 +179,7 @@ Registrar o medido em [supabase-home-lab.md](./supabase-home-lab.md) §6/§9 e n
 ## 5. Acesso
 - Studio/API: `http://192.168.0.129:8000` (basic auth do Studio).
 - REST: `.../rest/v1/` · Auth: `.../auth/v1/` · Storage: `.../storage/v1/`.
-- Postgres (pooler Supavisor): `192.168.0.129:5432` (somente LAN).
+- Postgres (pooler Supavisor): `192.168.0.129:5432` (session/direct) e `:6543` (transaction pooler) — somente LAN.
 - MinIO: **sem porta publicada** (só rede interna do compose; `9000/9001` comentados no override oficial).
 
 ## 6. Backup (desde o dia 1)
@@ -212,3 +215,32 @@ Dados persistem em `volumes/db/data` (SSD) e `/mnt/dados/minio_data/supabase-sto
 - Migrar `squamata-login` → GoTrue (fase F4) e storage `squamata-upload`/MinIO → Storage (fase F2/S3).
 - RLS multi-tenant (`app_slug`/`tenant_id`) — spikes S1/S2.
 - Restringir o NFS export do LV e avaliar `root_squash` (coordenar com 790).
+
+## 10. Registro de execução — 2026-12-12
+
+Instalado e validado no host. Perfil **completo**, **LAN HTTP**, **Storage S3/MinIO**.
+
+### 10.1 Estado
+- Projeto em `~/supabase` (SSD root), compose `self-hosted/v0.8.6`; `COMPOSE_FILE=base:s3:override`.
+- Imagens: `supabase/postgres:17.6.1.136`, `supavisor:2.10.2`, `gotrue:v2.199.0`, `postgrest:v14.18`, `storage-api:v1.98.7`, `realtime:v2.177.1`, `studio:2026.11.30`, `edge-runtime:v1.79.2`, `envoy:v1.39.6`, `cgr.dev/chainguard/minio`.
+- **Todos os serviços `healthy`** (o `minio-createbucket` sai com 0 após criar o bucket).
+
+### 10.2 Exposição (só LAN)
+`ss -tlnp`: `192.168.0.129:8000`, `:5432` e `:6543` — **nada em `0.0.0.0`/Tailscale**. Firewall com rich rules `192.168.0.0/24` para as três portas.
+
+### 10.3 Validação funcional (evidência real)
+- `GET /storage/v1/status` → **200**.
+- `GET /auth/v1/health` com `apikey` (anon legado e publishable) → **200**.
+- `GET /rest/v1/` (raiz) com `service_role`/`secret` → **200**; com `anon`/publishable → **403** (esperado: o Envoy restringe o OpenAPI raiz à service role — corpo `RBAC: access denied`).
+- Tabela de teste + `grant select to anon` → `GET /rest/v1/_hc` com anon → **`[{"id":1}]`** (REST anon funciona quando há privilégio; tabela removida depois).
+- Storage S3: create bucket → upload → **200**; objeto gravado **fisicamente** em `/mnt/dados/minio_data/supabase-storage/minio/calango-storage/stub/<bucket>/.../xl.meta`; download retorna o conteúdo. (objetos de teste removidos)
+
+### 10.4 Postgres / S0 (repouso)
+- `shared_buffers=1GB`, `work_mem=8MB`, `max_connections=100`.
+- `docker stats`: soma ≈ **1,3 GiB** (db ~136 MiB, studio ~267 MiB, realtime ~208 MiB, pooler ~185 MiB, storage ~114 MiB, demais < 150 MiB).
+- `free -h`: **3,7 GiB usados / 3,9 GiB disponíveis**; zram ~278 MiB. **Sem OOM.**
+
+> Falta medir **sob carga sintética** para fechar o S0 — o repouso está confortável; o pico com o `mongod` coexistindo é o ponto de atenção.
+
+### 10.5 Pendências
+- TLS/domínio; migração de identidade (F4) e storage (F2/S3); RLS multi-tenant; NFS `root_squash` (coordenar com 790).
